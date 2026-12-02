@@ -4,6 +4,9 @@ import path from "path";
 export const DEFAULT_PRODUCT_API_URL =
   "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/product.php";
 
+export const DEFAULT_PATIENT_API_URL =
+  "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/patient.php";
+
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -165,6 +168,65 @@ export function getToolDefinitions() {
       },
     },
     {
+      name: "search_kamwo_patients",
+      description:
+        "Search and retrieve read-only patient records from the Kamwo Escript API. Requires at least one narrowing filter: userId, patientId, search, fname, lname, email, or phone.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          userId: {
+            type: "integer",
+            description: "Practitioner/user ID that owns the patients.",
+          },
+          patientId: {
+            type: "integer",
+            description: "Exact positive integer patient ID.",
+          },
+          search: {
+            type: "string",
+            description:
+              "Keyword search across firstName, lastName, full name, email, phone, and phone2.",
+          },
+          fname: {
+            type: "string",
+            description: "Filter by patient first name (partial match).",
+          },
+          lname: {
+            type: "string",
+            description: "Filter by patient last name (partial match).",
+          },
+          email: {
+            type: "string",
+            description: "Filter by email address (partial match).",
+          },
+          phone: {
+            type: "string",
+            description:
+              "Filter by phone number (non-digits stripped; matches phone or phone2).",
+          },
+          patientType: {
+            type: "string",
+            description: "Optional filter by patientType (e.g. 'E-Script').",
+          },
+          isActive: {
+            type: "string",
+            enum: ["Y", "N", "all"],
+            description: "Optional active status filter ('Y', 'N', or 'all').",
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum number of patients to return (1-100, default 20).",
+            default: 20,
+          },
+          offset: {
+            type: "integer",
+            description: "Pagination offset (>= 0, default 0).",
+            default: 0,
+          },
+        },
+      },
+    },
+    {
       name: "fetch_kamwo_page",
       description:
         "Fetches live HTML content from a Kamwo Escript URL (e.g. index.html, p-public.php, herbguide) and saves it to disk.",
@@ -221,6 +283,65 @@ function clampInt(value, fallback, min, max) {
   return intVal < min ? min : intVal;
 }
 
+function resolveApiToken(config = {}) {
+  return (
+    config.patientApiToken ||
+    config.productApiToken ||
+    process.env.KAMWO_PATIENT_API_TOKEN ||
+    process.env.KAMWO_PRODUCT_API_TOKEN ||
+    process.env.MCP_API_KEY ||
+    ""
+  ).trim();
+}
+
+function buildApiUrl(baseUrl, paramMappings, limit, offset) {
+  const url = new URL(baseUrl);
+  url.searchParams.set("limit", String(limit));
+  url.searchParams.set("offset", String(offset));
+
+  for (const [key, val] of paramMappings) {
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
+      url.searchParams.set(key, String(val).trim());
+    }
+  }
+  return url;
+}
+
+async function fetchKamwoApiJson(url, apiToken, config, actionLabel) {
+  const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
+  log(`${actionLabel}: ${url.toString()}`);
+
+  const response = await fetch(url.toString(), {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      "User-Agent": DEFAULT_USER_AGENT,
+      Authorization: `Bearer ${apiToken}`,
+      "X-MCP-Token": apiToken,
+    },
+    signal: AbortSignal.timeout(30000),
+  });
+
+  const rawText = await response.text();
+  let payload;
+  try {
+    payload = JSON.parse(rawText);
+  } catch {
+    throw new Error(
+      `Unexpected non-JSON response (HTTP ${response.status}): ${rawText.slice(0, 200)}`
+    );
+  }
+
+  if (!response.ok || payload.status !== "success") {
+    throw new Error(
+      payload?.message ||
+        `HTTP ${response.status} ${response.statusText} from Kamwo API`
+    );
+  }
+
+  return payload;
+}
+
 function formatProduct(product, includeFullDetails) {
   if (includeFullDetails) {
     return product;
@@ -267,12 +388,7 @@ async function handleSearchKamwoProducts(args = {}, config = {}) {
     config.productApiUrl ||
     process.env.KAMWO_PRODUCT_API_URL ||
     DEFAULT_PRODUCT_API_URL;
-  const apiToken = (
-    config.productApiToken ||
-    process.env.KAMWO_PRODUCT_API_TOKEN ||
-    process.env.MCP_API_KEY ||
-    ""
-  ).trim();
+  const apiToken = resolveApiToken(config);
 
   if (!apiToken) {
     return {
@@ -290,66 +406,37 @@ async function handleSearchKamwoProducts(args = {}, config = {}) {
   const offset = clampInt(args.offset, 0, 0);
   const includeFullDetails = Boolean(args.includeFullDetails);
 
-  const url = new URL(apiUrl);
-  url.searchParams.set("limit", String(limit));
-  url.searchParams.set("offset", String(offset));
+  const url = buildApiUrl(
+    apiUrl,
+    [
+      ["search", args.search],
+      ["name", args.name],
+      ["productId", args.productId],
+      ["product_key", args.productKey],
+      ["productLine", args.productLine],
+      ["vendor", args.vendor],
+      ["upc", args.upc],
+      ["searchTagId", args.searchTagId],
+      ["isAvailable", args.isAvailable],
+      ["isPublicView", args.isPublicView],
+      ["isSale", args.isSale],
+      ["isFreeShip", args.isFreeShip],
+      ["maxAccessLevel", args.maxAccessLevel],
+    ],
+    limit,
+    offset
+  );
 
-  const paramMappings = [
-    ["search", args.search],
-    ["name", args.name],
-    ["productId", args.productId],
-    ["product_key", args.productKey],
-    ["productLine", args.productLine],
-    ["vendor", args.vendor],
-    ["upc", args.upc],
-    ["searchTagId", args.searchTagId],
-    ["isAvailable", args.isAvailable],
-    ["isPublicView", args.isPublicView],
-    ["isSale", args.isSale],
-    ["isFreeShip", args.isFreeShip],
-    ["maxAccessLevel", args.maxAccessLevel],
-  ];
-
-  for (const [key, val] of paramMappings) {
-    if (val !== undefined && val !== null && String(val).trim() !== "") {
-      url.searchParams.set(key, String(val).trim());
-    }
-  }
-
-  const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
   const logError =
     config.logError || ((msg, err) => console.error(`[mcp01] ${msg}`, err));
 
   try {
-    log(`Searching Kamwo products: ${url.toString()}`);
-
-    const response = await fetch(url.toString(), {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        "User-Agent": DEFAULT_USER_AGENT,
-        Authorization: `Bearer ${apiToken}`,
-        "X-MCP-Token": apiToken,
-      },
-      signal: AbortSignal.timeout(15000),
-    });
-
-    const rawText = await response.text();
-    let payload;
-    try {
-      payload = JSON.parse(rawText);
-    } catch {
-      throw new Error(
-        `Unexpected non-JSON response (HTTP ${response.status}): ${rawText.slice(0, 200)}`
-      );
-    }
-
-    if (!response.ok || payload.status !== "success") {
-      throw new Error(
-        payload?.message ||
-          `HTTP ${response.status} ${response.statusText} from product API`
-      );
-    }
+    const payload = await fetchKamwoApiJson(
+      url,
+      apiToken,
+      config,
+      "Searching Kamwo products"
+    );
 
     const products = Array.isArray(payload.products) ? payload.products : [];
     const formatted = products.map((p) =>
@@ -389,6 +476,113 @@ async function handleSearchKamwoProducts(args = {}, config = {}) {
   }
 }
 
+async function handleSearchKamwoPatients(args = {}, config = {}) {
+  const apiUrl =
+    config.patientApiUrl ||
+    process.env.KAMWO_PATIENT_API_URL ||
+    DEFAULT_PATIENT_API_URL;
+  const apiToken = resolveApiToken(config);
+
+  if (!apiToken) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "Missing API token: set KAMWO_PRODUCT_API_TOKEN or MCP_API_KEY.",
+        },
+      ],
+    };
+  }
+
+  const hasFilter = [
+    args.userId,
+    args.patientId,
+    args.search,
+    args.fname,
+    args.lname,
+    args.email,
+    args.phone,
+  ].some((v) => v !== undefined && v !== null && String(v).trim() !== "");
+
+  if (!hasFilter) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "At least one filter is required (userId, patientId, search, fname, lname, email, or phone).",
+        },
+      ],
+    };
+  }
+
+  const limit = clampInt(args.limit, 20, 1, 100);
+  const offset = clampInt(args.offset, 0, 0);
+
+  const url = buildApiUrl(
+    apiUrl,
+    [
+      ["userId", args.userId],
+      ["patientId", args.patientId],
+      ["search", args.search],
+      ["fname", args.fname],
+      ["lname", args.lname],
+      ["email", args.email],
+      ["phone", args.phone],
+      ["patientType", args.patientType],
+      ["isActive", args.isActive],
+    ],
+    limit,
+    offset
+  );
+
+  const logError =
+    config.logError || ((msg, err) => console.error(`[mcp01] ${msg}`, err));
+
+  try {
+    const payload = await fetchKamwoApiJson(
+      url,
+      apiToken,
+      config,
+      "Searching Kamwo patients"
+    );
+
+    const patients = Array.isArray(payload.patients) ? payload.patients : [];
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              status: payload.status,
+              message: payload.message,
+              count: payload.count ?? patients.length,
+              limit: payload.limit ?? limit,
+              offset: payload.offset ?? offset,
+              patients,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  } catch (err) {
+    logError("Failed in search_kamwo_patients", err.message);
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: `Failed to search Kamwo patients: ${err.message}`,
+        },
+      ],
+    };
+  }
+}
+
 export async function executeToolCall(name, args = {}, config = {}) {
   const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
   const logError =
@@ -421,6 +615,10 @@ export async function executeToolCall(name, args = {}, config = {}) {
     return handleSearchKamwoProducts(args, config);
   }
 
+  if (name === "search_kamwo_patients") {
+    return handleSearchKamwoPatients(args, config);
+  }
+
   if (name === "fetch_kamwo_page" || name === "fetch_google_html") {
     try {
       const defaultUrl =
@@ -449,7 +647,7 @@ export async function executeToolCall(name, args = {}, config = {}) {
           Accept:
             "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         },
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(30000),
       });
 
       if (!response.ok) {
