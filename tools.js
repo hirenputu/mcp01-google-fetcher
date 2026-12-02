@@ -1,0 +1,489 @@
+import fs from "fs/promises";
+import path from "path";
+
+export const DEFAULT_PRODUCT_API_URL =
+  "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/product.php";
+
+const DEFAULT_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+// Structured data analyzed from https://kamwo.com/escript/index.html
+export const KAMWO_ESCRIPT_PORTAL_DATA = {
+  organization: "Kamwo Meridian Herbs",
+  description:
+    "Comprehensive Traditional Chinese Medicine (TCM) dispensary, herb pharmacy, and practitioner management platform.",
+  headquarters: {
+    address: "211 Grand Street, New York, NY 10013",
+    phone: "(212) 966-6370",
+    hours: "10:00 AM - 6:20 PM, 7 Days a Week",
+  },
+  portalServices: [
+    {
+      name: "Escript Practitioner Portal",
+      url: "https://www.kamwo.com/escript/p-public.php",
+      description:
+        "Practitioner portal for custom herbal prescription ordering, patient formula management, and dispensary compounding.",
+    },
+    {
+      name: "Kamwo TCM Herb Guide",
+      url: "https://www.kamwo.com/escript/herbguide/herbs.html",
+      description:
+        "Comprehensive TCM herb compendium, singles, formulas, and mobile guide application.",
+    },
+    {
+      name: "TCM Suite",
+      url: "https://tcmsuite.com/",
+      description:
+        "TCM electronic medical records (EMR), practice management, and dispensary integration system.",
+    },
+    {
+      name: "Kamwo Herbs Online",
+      url: "https://kamwoherbs.com/",
+      description:
+        "Main website for educational resources, raw herbs, granules, and herbal supplies.",
+    },
+    {
+      name: "Kamwo Store",
+      url: "https://kamwostore.com/",
+      description:
+        "Direct retail store for herbal formulas, acupuncture supplies, and wellness products.",
+    },
+    {
+      name: "AcuDirect Practitioner Directory",
+      url: "https://www.acudirect.com/find-practitioner.php",
+      description:
+        "National directory to locate licensed acupuncturists and TCM practitioners.",
+    },
+  ],
+  policies: {
+    privacy: "https://kamwoherbs.com/privacy-policy",
+    terms: "https://kamwoherbs.com/terms-and-conditions",
+  },
+};
+
+export function getToolDefinitions() {
+  return [
+    {
+      name: "get_kamwo_escript_info",
+      description:
+        "Returns structured information, contact info, hours, and service links analyzed from the Kamwo Escript portal (https://kamwo.com/escript/index.html).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          section: {
+            type: "string",
+            description:
+              "Optional filter: 'all', 'services', 'contact', or 'portals'",
+            default: "all",
+          },
+        },
+      },
+    },
+    {
+      name: "search_kamwo_products",
+      description:
+        "Search and retrieve products from the Kamwo Meridian Herbs Escript catalog API (by keyword, name, productId, productKey, productLine, vendor, UPC, searchTagId, availability, sale, or free shipping status).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          search: {
+            type: "string",
+            description:
+              "Keyword search across name, productLine, shortDescription, product_key, UPC, and ingredients.",
+          },
+          name: {
+            type: "string",
+            description: "Filter by product name (partial match).",
+          },
+          productId: {
+            type: "integer",
+            description: "Exact numeric product ID.",
+          },
+          productKey: {
+            type: "string",
+            description: "Exact product key / SKU.",
+          },
+          productLine: {
+            type: "string",
+            description: "Filter by product line (partial match).",
+          },
+          vendor: {
+            type: "string",
+            description: "Filter by vendor (partial match).",
+          },
+          upc: {
+            type: "string",
+            description: "Exact UPC code.",
+          },
+          searchTagId: {
+            type: "integer",
+            description:
+              "Filter by numeric searchTagId (brand, symptom, or pattern ID).",
+          },
+          isAvailable: {
+            type: "string",
+            enum: ["Y", "N", "all"],
+            description: "Availability filter ('Y', 'N', or 'all'). Defaults to 'Y'.",
+            default: "Y",
+          },
+          isPublicView: {
+            type: "string",
+            enum: ["Y", "N"],
+            description: "Optional public visibility filter ('Y' or 'N').",
+          },
+          isSale: {
+            type: "string",
+            enum: ["Y", "N"],
+            description: "Optional on-sale filter ('Y' or 'N').",
+          },
+          isFreeShip: {
+            type: "string",
+            enum: ["Y", "N"],
+            description: "Optional free-shipping filter ('Y' or 'N').",
+          },
+          maxAccessLevel: {
+            type: "integer",
+            description: "Optional maximum access level.",
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum number of products to return (1-100, default 20).",
+            default: 20,
+          },
+          offset: {
+            type: "integer",
+            description: "Pagination offset (>= 0, default 0).",
+            default: 0,
+          },
+          includeFullDetails: {
+            type: "boolean",
+            description:
+              "When true, includes full HTML description and raw searchTags array. Defaults to false for concise output.",
+            default: false,
+          },
+        },
+      },
+    },
+    {
+      name: "fetch_kamwo_page",
+      description:
+        "Fetches live HTML content from a Kamwo Escript URL (e.g. index.html, p-public.php, herbguide) and saves it to disk.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          url: {
+            type: "string",
+            description:
+              "Target URL to fetch (defaults to 'https://kamwo.com/escript/index.html')",
+            default: "https://kamwo.com/escript/index.html",
+          },
+          filename: {
+            type: "string",
+            description:
+              "Filename to save as (defaults to 'kamwo_escript.html')",
+            default: "kamwo_escript.html",
+          },
+        },
+      },
+    },
+    {
+      name: "fetch_google_html",
+      description:
+        "Legacy tool: Connects to google.com, fetches HTML source, and stores it in output directory.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          filename: {
+            type: "string",
+            description: "Optional output filename",
+            default: "google.html",
+          },
+          url: {
+            type: "string",
+            description: "Optional URL to fetch",
+            default: "https://www.google.com",
+          },
+        },
+      },
+    },
+  ];
+}
+
+function clampInt(value, fallback, min, max) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    return fallback;
+  }
+  const intVal = Math.trunc(num);
+  if (max !== undefined && intVal > max) {
+    return max;
+  }
+  return intVal < min ? min : intVal;
+}
+
+function formatProduct(product, includeFullDetails) {
+  if (includeFullDetails) {
+    return product;
+  }
+
+  const tags = Array.isArray(product.searchTags) ? product.searchTags : [];
+  const brands = tags
+    .filter((t) => t.type === "brand")
+    .map((t) => t.name);
+  const dosageForms = tags
+    .filter((t) => t.type === "dosageForm")
+    .map((t) => t.name);
+
+  return {
+    productId: product.productId,
+    name: product.name,
+    product_key: product.product_key,
+    productLine: product.productLine,
+    vendor: product.vendor,
+    upc: product.upc,
+    pricePatient: product.pricePatient,
+    pricePractitioner: product.pricePractitioner,
+    priceRetainer: product.priceRetainer,
+    isAvailable: product.isAvailable,
+    isPublicView: product.isPublicView,
+    isSale: product.isSale,
+    isFreeShip: product.isFreeShip,
+    shortDescription: product.shortDescription,
+    treatmentPrinciple: product.treatmentPrinciple,
+    indications: product.indications,
+    contraIndication: product.contraIndication,
+    ingredients: product.ingredients,
+    brands,
+    dosageForms,
+    allergens: (product.allergens || []).map((a) => a.name),
+    sxAndDisorders: (product.sxAndDisorders || []).map((s) => s.name),
+    patterns: (product.patterns || []).map((p) => p.name),
+    bigImageUrl: product.bigImageUrl,
+  };
+}
+
+async function handleSearchKamwoProducts(args = {}, config = {}) {
+  const apiUrl =
+    config.productApiUrl ||
+    process.env.KAMWO_PRODUCT_API_URL ||
+    DEFAULT_PRODUCT_API_URL;
+  const apiToken = (
+    config.productApiToken ||
+    process.env.KAMWO_PRODUCT_API_TOKEN ||
+    process.env.MCP_API_KEY ||
+    ""
+  ).trim();
+
+  if (!apiToken) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "Missing API token: set KAMWO_PRODUCT_API_TOKEN or MCP_API_KEY.",
+        },
+      ],
+    };
+  }
+
+  const limit = clampInt(args.limit, 20, 1, 100);
+  const offset = clampInt(args.offset, 0, 0);
+  const includeFullDetails = Boolean(args.includeFullDetails);
+
+  const url = new URL(apiUrl);
+  url.searchParams.set("limit", String(limit));
+  url.searchParams.set("offset", String(offset));
+
+  const paramMappings = [
+    ["search", args.search],
+    ["name", args.name],
+    ["productId", args.productId],
+    ["product_key", args.productKey],
+    ["productLine", args.productLine],
+    ["vendor", args.vendor],
+    ["upc", args.upc],
+    ["searchTagId", args.searchTagId],
+    ["isAvailable", args.isAvailable],
+    ["isPublicView", args.isPublicView],
+    ["isSale", args.isSale],
+    ["isFreeShip", args.isFreeShip],
+    ["maxAccessLevel", args.maxAccessLevel],
+  ];
+
+  for (const [key, val] of paramMappings) {
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
+      url.searchParams.set(key, String(val).trim());
+    }
+  }
+
+  const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
+  const logError =
+    config.logError || ((msg, err) => console.error(`[mcp01] ${msg}`, err));
+
+  try {
+    log(`Searching Kamwo products: ${url.toString()}`);
+
+    const response = await fetch(url.toString(), {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": DEFAULT_USER_AGENT,
+        Authorization: `Bearer ${apiToken}`,
+        "X-MCP-Token": apiToken,
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const rawText = await response.text();
+    let payload;
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      throw new Error(
+        `Unexpected non-JSON response (HTTP ${response.status}): ${rawText.slice(0, 200)}`
+      );
+    }
+
+    if (!response.ok || payload.status !== "success") {
+      throw new Error(
+        payload?.message ||
+          `HTTP ${response.status} ${response.statusText} from product API`
+      );
+    }
+
+    const products = Array.isArray(payload.products) ? payload.products : [];
+    const formatted = products.map((p) =>
+      formatProduct(p, includeFullDetails)
+    );
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              status: payload.status,
+              message: payload.message,
+              count: payload.count ?? formatted.length,
+              limit: payload.limit ?? limit,
+              offset: payload.offset ?? offset,
+              products: formatted,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  } catch (err) {
+    logError("Failed in search_kamwo_products", err.message);
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: `Failed to search Kamwo products: ${err.message}`,
+        },
+      ],
+    };
+  }
+}
+
+export async function executeToolCall(name, args = {}, config = {}) {
+  const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
+  const logError =
+    config.logError || ((msg, err) => console.error(`[mcp01] ${msg}`, err));
+
+  if (name === "get_kamwo_escript_info") {
+    const section = args?.section || "all";
+    let resultData = KAMWO_ESCRIPT_PORTAL_DATA;
+
+    if (section === "services" || section === "portals") {
+      resultData = { portalServices: KAMWO_ESCRIPT_PORTAL_DATA.portalServices };
+    } else if (section === "contact") {
+      resultData = {
+        organization: KAMWO_ESCRIPT_PORTAL_DATA.organization,
+        headquarters: KAMWO_ESCRIPT_PORTAL_DATA.headquarters,
+      };
+    }
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(resultData, null, 2),
+        },
+      ],
+    };
+  }
+
+  if (name === "search_kamwo_products") {
+    return handleSearchKamwoProducts(args, config);
+  }
+
+  if (name === "fetch_kamwo_page" || name === "fetch_google_html") {
+    try {
+      const defaultUrl =
+        name === "fetch_kamwo_page"
+          ? "https://kamwo.com/escript/index.html"
+          : "https://www.google.com";
+      const defaultFilename =
+        name === "fetch_kamwo_page" ? "kamwo_escript.html" : "google.html";
+
+      const url = args?.url || defaultUrl;
+      const filename = path.basename(args?.filename || defaultFilename);
+
+      let targetDir = config.targetDir || process.cwd();
+      try {
+        await fs.mkdir(targetDir, { recursive: true });
+      } catch {
+        targetDir = process.cwd();
+      }
+      const outputPath = path.join(targetDir, filename);
+
+      log(`Fetching webpage: ${url}`);
+
+      const response = await fetch(url, {
+        headers: {
+          "User-Agent": DEFAULT_USER_AGENT,
+          Accept:
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `Failed to fetch ${url}: HTTP ${response.status} ${response.statusText}`
+        );
+      }
+
+      const htmlContent = await response.text();
+      await fs.writeFile(outputPath, htmlContent, "utf-8");
+
+      log(`Saved ${htmlContent.length} bytes to ${outputPath}`);
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: `Successfully fetched HTML from ${url} (HTTP ${response.status}).\nSaved ${htmlContent.length} bytes to:\n${outputPath}\n\nTitle / Preview:\n${htmlContent.slice(0, 350)}...`,
+          },
+        ],
+      };
+    } catch (err) {
+      logError(`Failed in ${name}`, err.message);
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: `Failed to fetch webpage: ${err.message}`,
+          },
+        ],
+      };
+    }
+  }
+
+  throw new Error(`Unknown tool: ${name}`);
+}
