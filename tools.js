@@ -7,6 +7,9 @@ export const DEFAULT_PRODUCT_API_URL =
 export const DEFAULT_PATIENT_API_URL =
   "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/patient.php";
 
+export const DEFAULT_PRACTITIONER_API_URL =
+  "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/practitioner.php";
+
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -227,6 +230,75 @@ export function getToolDefinitions() {
       },
     },
     {
+      name: "search_kamwo_practitioners",
+      description:
+        "Search and retrieve practitioners from the Kamwo Escript API (by userId, name, full name, logonId, email, phone, office city/state/country, status, or membership ID).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          userId: {
+            type: "integer",
+            description: "Exact positive integer practitioner user ID.",
+          },
+          search: {
+            type: "string",
+            description:
+              "Keyword search across firstName, lastName, full name, email, logonId, phone, phone1, and phone2.",
+          },
+          fname: {
+            type: "string",
+            description: "Filter by practitioner first name (partial match).",
+          },
+          lname: {
+            type: "string",
+            description: "Filter by practitioner last name (partial match).",
+          },
+          email: {
+            type: "string",
+            description: "Filter by email address (partial match).",
+          },
+          phone: {
+            type: "string",
+            description:
+              "Filter by phone number (non-digits stripped; matches phone, phone1, or phone2).",
+          },
+          status: {
+            type: "string",
+            description:
+              "Practitioner status filter (e.g. 'active', 'inactive', or 'all'). Defaults to 'active'.",
+            default: "active",
+          },
+          officeCity: {
+            type: "string",
+            description: "Filter by office city (partial match).",
+          },
+          officeState: {
+            type: "string",
+            description: "Filter by office state (exact match).",
+          },
+          officeCountry: {
+            type: "string",
+            description: "Filter by office country (exact match).",
+          },
+          userMembershipId: {
+            type: "integer",
+            description: "Filter by positive integer membership ID.",
+          },
+          limit: {
+            type: "integer",
+            description:
+              "Maximum number of practitioners to return (1-100, default 20).",
+            default: 20,
+          },
+          offset: {
+            type: "integer",
+            description: "Pagination offset (>= 0, default 0).",
+            default: 0,
+          },
+        },
+      },
+    },
+    {
       name: "fetch_kamwo_page",
       description:
         "Fetches live HTML content from a Kamwo Escript URL (e.g. index.html, p-public.php, herbguide) and saves it to disk.",
@@ -285,8 +357,10 @@ function clampInt(value, fallback, min, max) {
 
 function resolveApiToken(config = {}) {
   return (
+    config.practitionerApiToken ||
     config.patientApiToken ||
     config.productApiToken ||
+    process.env.KAMWO_PRACTITIONER_API_TOKEN ||
     process.env.KAMWO_PATIENT_API_TOKEN ||
     process.env.KAMWO_PRODUCT_API_TOKEN ||
     process.env.MCP_API_KEY ||
@@ -383,11 +457,16 @@ function formatProduct(product, includeFullDetails) {
   };
 }
 
-async function handleSearchKamwoProducts(args = {}, config = {}) {
-  const apiUrl =
-    config.productApiUrl ||
-    process.env.KAMWO_PRODUCT_API_URL ||
-    DEFAULT_PRODUCT_API_URL;
+async function runKamwoListQuery({
+  apiUrl,
+  paramMappings,
+  args = {},
+  config = {},
+  toolName,
+  actionLabel,
+  resultKey,
+  transformItem,
+}) {
   const apiToken = resolveApiToken(config);
 
   if (!apiToken) {
@@ -404,11 +483,58 @@ async function handleSearchKamwoProducts(args = {}, config = {}) {
 
   const limit = clampInt(args.limit, 20, 1, 100);
   const offset = clampInt(args.offset, 0, 0);
+  const url = buildApiUrl(apiUrl, paramMappings, limit, offset);
+  const logError =
+    config.logError || ((msg, err) => console.error(`[mcp01] ${msg}`, err));
+
+  try {
+    const payload = await fetchKamwoApiJson(url, apiToken, config, actionLabel);
+    const rawItems = Array.isArray(payload[resultKey]) ? payload[resultKey] : [];
+    const items = transformItem ? rawItems.map(transformItem) : rawItems;
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              status: payload.status,
+              message: payload.message,
+              count: payload.count ?? items.length,
+              limit: payload.limit ?? limit,
+              offset: payload.offset ?? offset,
+              [resultKey]: items,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  } catch (err) {
+    logError(`Failed in ${toolName}`, err.message);
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: `Failed in ${toolName}: ${err.message}`,
+        },
+      ],
+    };
+  }
+}
+
+async function handleSearchKamwoProducts(args = {}, config = {}) {
+  const apiUrl =
+    config.productApiUrl ||
+    process.env.KAMWO_PRODUCT_API_URL ||
+    DEFAULT_PRODUCT_API_URL;
   const includeFullDetails = Boolean(args.includeFullDetails);
 
-  const url = buildApiUrl(
+  return runKamwoListQuery({
     apiUrl,
-    [
+    paramMappings: [
       ["search", args.search],
       ["name", args.name],
       ["productId", args.productId],
@@ -423,78 +549,16 @@ async function handleSearchKamwoProducts(args = {}, config = {}) {
       ["isFreeShip", args.isFreeShip],
       ["maxAccessLevel", args.maxAccessLevel],
     ],
-    limit,
-    offset
-  );
-
-  const logError =
-    config.logError || ((msg, err) => console.error(`[mcp01] ${msg}`, err));
-
-  try {
-    const payload = await fetchKamwoApiJson(
-      url,
-      apiToken,
-      config,
-      "Searching Kamwo products"
-    );
-
-    const products = Array.isArray(payload.products) ? payload.products : [];
-    const formatted = products.map((p) =>
-      formatProduct(p, includeFullDetails)
-    );
-
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify(
-            {
-              status: payload.status,
-              message: payload.message,
-              count: payload.count ?? formatted.length,
-              limit: payload.limit ?? limit,
-              offset: payload.offset ?? offset,
-              products: formatted,
-            },
-            null,
-            2
-          ),
-        },
-      ],
-    };
-  } catch (err) {
-    logError("Failed in search_kamwo_products", err.message);
-    return {
-      isError: true,
-      content: [
-        {
-          type: "text",
-          text: `Failed to search Kamwo products: ${err.message}`,
-        },
-      ],
-    };
-  }
+    args,
+    config,
+    toolName: "search_kamwo_products",
+    actionLabel: "Searching Kamwo products",
+    resultKey: "products",
+    transformItem: (p) => formatProduct(p, includeFullDetails),
+  });
 }
 
 async function handleSearchKamwoPatients(args = {}, config = {}) {
-  const apiUrl =
-    config.patientApiUrl ||
-    process.env.KAMWO_PATIENT_API_URL ||
-    DEFAULT_PATIENT_API_URL;
-  const apiToken = resolveApiToken(config);
-
-  if (!apiToken) {
-    return {
-      isError: true,
-      content: [
-        {
-          type: "text",
-          text: "Missing API token: set KAMWO_PRODUCT_API_TOKEN or MCP_API_KEY.",
-        },
-      ],
-    };
-  }
-
   const hasFilter = [
     args.userId,
     args.patientId,
@@ -517,12 +581,14 @@ async function handleSearchKamwoPatients(args = {}, config = {}) {
     };
   }
 
-  const limit = clampInt(args.limit, 20, 1, 100);
-  const offset = clampInt(args.offset, 0, 0);
+  const apiUrl =
+    config.patientApiUrl ||
+    process.env.KAMWO_PATIENT_API_URL ||
+    DEFAULT_PATIENT_API_URL;
 
-  const url = buildApiUrl(
+  return runKamwoListQuery({
     apiUrl,
-    [
+    paramMappings: [
       ["userId", args.userId],
       ["patientId", args.patientId],
       ["search", args.search],
@@ -533,54 +599,41 @@ async function handleSearchKamwoPatients(args = {}, config = {}) {
       ["patientType", args.patientType],
       ["isActive", args.isActive],
     ],
-    limit,
-    offset
-  );
+    args,
+    config,
+    toolName: "search_kamwo_patients",
+    actionLabel: "Searching Kamwo patients",
+    resultKey: "patients",
+  });
+}
 
-  const logError =
-    config.logError || ((msg, err) => console.error(`[mcp01] ${msg}`, err));
+async function handleSearchKamwoPractitioners(args = {}, config = {}) {
+  const apiUrl =
+    config.practitionerApiUrl ||
+    process.env.KAMWO_PRACTITIONER_API_URL ||
+    DEFAULT_PRACTITIONER_API_URL;
 
-  try {
-    const payload = await fetchKamwoApiJson(
-      url,
-      apiToken,
-      config,
-      "Searching Kamwo patients"
-    );
-
-    const patients = Array.isArray(payload.patients) ? payload.patients : [];
-
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify(
-            {
-              status: payload.status,
-              message: payload.message,
-              count: payload.count ?? patients.length,
-              limit: payload.limit ?? limit,
-              offset: payload.offset ?? offset,
-              patients,
-            },
-            null,
-            2
-          ),
-        },
-      ],
-    };
-  } catch (err) {
-    logError("Failed in search_kamwo_patients", err.message);
-    return {
-      isError: true,
-      content: [
-        {
-          type: "text",
-          text: `Failed to search Kamwo patients: ${err.message}`,
-        },
-      ],
-    };
-  }
+  return runKamwoListQuery({
+    apiUrl,
+    paramMappings: [
+      ["userId", args.userId],
+      ["search", args.search],
+      ["fname", args.fname],
+      ["lname", args.lname],
+      ["email", args.email],
+      ["phone", args.phone],
+      ["status", args.status],
+      ["officeCity", args.officeCity],
+      ["officeState", args.officeState],
+      ["officeCountry", args.officeCountry],
+      ["userMembershipId", args.userMembershipId],
+    ],
+    args,
+    config,
+    toolName: "search_kamwo_practitioners",
+    actionLabel: "Searching Kamwo practitioners",
+    resultKey: "practitioners",
+  });
 }
 
 export async function executeToolCall(name, args = {}, config = {}) {
@@ -617,6 +670,10 @@ export async function executeToolCall(name, args = {}, config = {}) {
 
   if (name === "search_kamwo_patients") {
     return handleSearchKamwoPatients(args, config);
+  }
+
+  if (name === "search_kamwo_practitioners") {
+    return handleSearchKamwoPractitioners(args, config);
   }
 
   if (name === "fetch_kamwo_page" || name === "fetch_google_html") {
