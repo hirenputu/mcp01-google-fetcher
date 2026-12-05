@@ -10,6 +10,9 @@ export const DEFAULT_PATIENT_API_URL =
 export const DEFAULT_PRACTITIONER_API_URL =
   "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/practitioner.php";
 
+export const DEFAULT_ORDER_API_URL =
+  "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/order.php";
+
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -299,6 +302,90 @@ export function getToolDefinitions() {
       },
     },
     {
+      name: "search_kamwo_orders",
+      description:
+        "Search and retrieve read-only orders (with tracking numbers and optional line items) from the Kamwo Escript API. Requires at least one narrowing filter: userId, patientId, storeOrderId, search, beginDate, or endDate.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          userId: {
+            type: "integer",
+            description: "Practitioner/user ID for the order.",
+          },
+          patientId: {
+            type: "integer",
+            description: "Patient ID for the order.",
+          },
+          storeOrderId: {
+            type: "integer",
+            description: "Exact store order ID.",
+          },
+          search: {
+            type: "string",
+            description:
+              "Keyword search across storeOrderId, patient name (first, last, full), and practitioner name (first, last, full).",
+          },
+          statusFilter: {
+            type: "string",
+            enum: [
+              "open",
+              "hold",
+              "pickup",
+              "pickup_ship",
+              "complete",
+              "completed",
+              "submit",
+              "submitted",
+              "process",
+              "processing",
+              "cancel",
+              "cancelled",
+              "canceled",
+              "email",
+              "all",
+            ],
+            description: "Optional high-level order status filter.",
+          },
+          status: {
+            type: "string",
+            description:
+              "Optional exact raw order status (used when statusFilter is omitted or 'all').",
+          },
+          checkoutType: {
+            type: "string",
+            description:
+              "Optional checkout type filter (e.g. 'patient' or 'practitioner').",
+          },
+          beginDate: {
+            type: "string",
+            description:
+              "Start orderSubmitDate (YYYY-MM-DD or YYYY-MM-DD HH:MM:SS).",
+          },
+          endDate: {
+            type: "string",
+            description:
+              "End orderSubmitDate (YYYY-MM-DD or YYYY-MM-DD HH:MM:SS).",
+          },
+          includeItems: {
+            type: "boolean",
+            description:
+              "Include line items array on each order (default true; set false for lighter summaries).",
+            default: true,
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum number of orders to return (1-100, default 20).",
+            default: 20,
+          },
+          offset: {
+            type: "integer",
+            description: "Pagination offset (>= 0, default 0).",
+            default: 0,
+          },
+        },
+      },
+    },
+    {
       name: "fetch_kamwo_page",
       description:
         "Fetches live HTML content from a Kamwo Escript URL (e.g. index.html, p-public.php, herbguide) and saves it to disk.",
@@ -355,11 +442,19 @@ function clampInt(value, fallback, min, max) {
   return intVal < min ? min : intVal;
 }
 
+function hasAnyFilterValue(values) {
+  return values.some(
+    (v) => v !== undefined && v !== null && String(v).trim() !== ""
+  );
+}
+
 function resolveApiToken(config = {}) {
   return (
+    config.orderApiToken ||
     config.practitionerApiToken ||
     config.patientApiToken ||
     config.productApiToken ||
+    process.env.KAMWO_ORDER_API_TOKEN ||
     process.env.KAMWO_PRACTITIONER_API_TOKEN ||
     process.env.KAMWO_PATIENT_API_TOKEN ||
     process.env.KAMWO_PRODUCT_API_TOKEN ||
@@ -559,7 +654,7 @@ async function handleSearchKamwoProducts(args = {}, config = {}) {
 }
 
 async function handleSearchKamwoPatients(args = {}, config = {}) {
-  const hasFilter = [
+  const hasFilter = hasAnyFilterValue([
     args.userId,
     args.patientId,
     args.search,
@@ -567,7 +662,7 @@ async function handleSearchKamwoPatients(args = {}, config = {}) {
     args.lname,
     args.email,
     args.phone,
-  ].some((v) => v !== undefined && v !== null && String(v).trim() !== "");
+  ]);
 
   if (!hasFilter) {
     return {
@@ -636,6 +731,60 @@ async function handleSearchKamwoPractitioners(args = {}, config = {}) {
   });
 }
 
+async function handleSearchKamwoOrders(args = {}, config = {}) {
+  const hasFilter = hasAnyFilterValue([
+    args.userId,
+    args.patientId,
+    args.storeOrderId,
+    args.search,
+    args.beginDate,
+    args.endDate,
+  ]);
+
+  if (!hasFilter) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "At least one filter is required (userId, patientId, storeOrderId, search, beginDate, or endDate).",
+        },
+      ],
+    };
+  }
+
+  const apiUrl =
+    config.orderApiUrl ||
+    process.env.KAMWO_ORDER_API_URL ||
+    DEFAULT_ORDER_API_URL;
+
+  const includeItems =
+    args.includeItems === undefined
+      ? undefined
+      : String(Boolean(args.includeItems));
+
+  return runKamwoListQuery({
+    apiUrl,
+    paramMappings: [
+      ["userId", args.userId],
+      ["patientId", args.patientId],
+      ["storeOrderId", args.storeOrderId],
+      ["search", args.search],
+      ["statusFilter", args.statusFilter],
+      ["status", args.status],
+      ["checkoutType", args.checkoutType],
+      ["beginDate", args.beginDate],
+      ["endDate", args.endDate],
+      ["includeItems", includeItems],
+    ],
+    args,
+    config,
+    toolName: "search_kamwo_orders",
+    actionLabel: "Searching Kamwo orders",
+    resultKey: "orders",
+  });
+}
+
 export async function executeToolCall(name, args = {}, config = {}) {
   const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
   const logError =
@@ -674,6 +823,10 @@ export async function executeToolCall(name, args = {}, config = {}) {
 
   if (name === "search_kamwo_practitioners") {
     return handleSearchKamwoPractitioners(args, config);
+  }
+
+  if (name === "search_kamwo_orders") {
+    return handleSearchKamwoOrders(args, config);
   }
 
   if (name === "fetch_kamwo_page" || name === "fetch_google_html") {
