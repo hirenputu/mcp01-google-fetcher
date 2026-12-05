@@ -304,17 +304,33 @@ export function getToolDefinitions() {
     {
       name: "search_kamwo_orders",
       description:
-        "Search and retrieve read-only orders (with tracking numbers and optional line items) from the Kamwo Escript API. Requires at least one narrowing filter: userId, patientId, storeOrderId, search, beginDate, or endDate.",
+        "Search and retrieve read-only orders (with tracking numbers and optional line items) from the Kamwo Escript API. Supports fetching the latest N orders via limit (e.g. last 10 or 20 orders), relative date filters (lastDays, datePreset such as last_30_days or last_month), and filtering by patientName, patientId, practitionerName, practitionerId/userId, storeOrderId, trackingNumber, shipper, isBackorder, productId, productName, or status.",
       inputSchema: {
         type: "object",
         properties: {
           userId: {
             type: "integer",
-            description: "Practitioner/user ID for the order.",
+            description:
+              "Practitioner/user ID for the order (same as practitionerId).",
+          },
+          practitionerId: {
+            type: "integer",
+            description:
+              "Practitioner/user ID for the order (alias for userId).",
+          },
+          practitionerName: {
+            type: "string",
+            description:
+              "Filter by practitioner name (matches first name, last name, 'First Last', or 'Last, First').",
           },
           patientId: {
             type: "integer",
             description: "Patient ID for the order.",
+          },
+          patientName: {
+            type: "string",
+            description:
+              "Filter by patient name (matches first name, last name, 'First Last', or 'Last, First').",
           },
           storeOrderId: {
             type: "integer",
@@ -323,7 +339,7 @@ export function getToolDefinitions() {
           search: {
             type: "string",
             description:
-              "Keyword search across storeOrderId, patient name (first, last, full), and practitioner name (first, last, full).",
+              "Keyword search across storeOrderId, patient/practitioner names ('First Last' and 'Last, First'), patient email/phone, and tracking number.",
           },
           statusFilter: {
             type: "string",
@@ -356,6 +372,29 @@ export function getToolDefinitions() {
             description:
               "Optional checkout type filter (e.g. 'patient' or 'practitioner').",
           },
+          lastDays: {
+            type: "integer",
+            description:
+              "Filter orders submitted within the last N days (e.g. 7, 30, 90). Ignored if beginDate/endDate are set.",
+          },
+          datePreset: {
+            type: "string",
+            enum: [
+              "today",
+              "yesterday",
+              "last_7_days",
+              "last_30_days",
+              "last_90_days",
+              "this_week",
+              "last_week",
+              "this_month",
+              "last_month",
+              "this_year",
+              "last_year",
+            ],
+            description:
+              "Relative date range preset (e.g. 'last_30_days', 'last_month', 'today'). Ignored if beginDate/endDate or lastDays are set.",
+          },
           beginDate: {
             type: "string",
             description:
@@ -366,6 +405,37 @@ export function getToolDefinitions() {
             description:
               "End orderSubmitDate (YYYY-MM-DD or YYYY-MM-DD HH:MM:SS).",
           },
+          trackingNumber: {
+            type: "string",
+            description:
+              "Filter by carrier tracking number (partial match across shipperTrackingId and packageTracking).",
+          },
+          shipper: {
+            type: "string",
+            description:
+              "Filter by shipper/carrier name (partial match, e.g. 'UPS', 'USPS', 'FedEx').",
+          },
+          isBackorder: {
+            type: "string",
+            enum: ["Y", "N"],
+            description: "Optional backorder filter ('Y' or 'N').",
+          },
+          productId: {
+            type: "integer",
+            description: "Filter orders containing a specific productId.",
+          },
+          productName: {
+            type: "string",
+            description:
+              "Filter orders containing an item matching product name, product_key, or scriptReferenceName.",
+          },
+          sortOrder: {
+            type: "string",
+            enum: ["desc", "asc"],
+            description:
+              "Sort order by submission date ('desc' newest first, 'asc' oldest first). Defaults to 'desc'.",
+            default: "desc",
+          },
           includeItems: {
             type: "boolean",
             description:
@@ -374,7 +444,8 @@ export function getToolDefinitions() {
           },
           limit: {
             type: "integer",
-            description: "Maximum number of orders to return (1-100, default 20).",
+            description:
+              "Maximum number of orders to return (1-100, default 20; use e.g. 10 or 20 for latest orders).",
             default: 20,
           },
           offset: {
@@ -732,27 +803,6 @@ async function handleSearchKamwoPractitioners(args = {}, config = {}) {
 }
 
 async function handleSearchKamwoOrders(args = {}, config = {}) {
-  const hasFilter = hasAnyFilterValue([
-    args.userId,
-    args.patientId,
-    args.storeOrderId,
-    args.search,
-    args.beginDate,
-    args.endDate,
-  ]);
-
-  if (!hasFilter) {
-    return {
-      isError: true,
-      content: [
-        {
-          type: "text",
-          text: "At least one filter is required (userId, patientId, storeOrderId, search, beginDate, or endDate).",
-        },
-      ],
-    };
-  }
-
   const apiUrl =
     config.orderApiUrl ||
     process.env.KAMWO_ORDER_API_URL ||
@@ -766,15 +816,25 @@ async function handleSearchKamwoOrders(args = {}, config = {}) {
   return runKamwoListQuery({
     apiUrl,
     paramMappings: [
-      ["userId", args.userId],
+      ["userId", args.userId ?? args.practitionerId],
       ["patientId", args.patientId],
+      ["patientName", args.patientName],
+      ["practitionerName", args.practitionerName],
       ["storeOrderId", args.storeOrderId],
       ["search", args.search],
       ["statusFilter", args.statusFilter],
       ["status", args.status],
       ["checkoutType", args.checkoutType],
+      ["lastDays", args.lastDays],
+      ["datePreset", args.datePreset],
       ["beginDate", args.beginDate],
       ["endDate", args.endDate],
+      ["trackingNumber", args.trackingNumber],
+      ["shipper", args.shipper],
+      ["isBackorder", args.isBackorder],
+      ["productId", args.productId],
+      ["productName", args.productName],
+      ["sortOrder", args.sortOrder],
       ["includeItems", includeItems],
     ],
     args,
