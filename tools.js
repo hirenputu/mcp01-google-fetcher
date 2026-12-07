@@ -13,6 +13,9 @@ export const DEFAULT_PRACTITIONER_API_URL =
 export const DEFAULT_ORDER_API_URL =
   "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/order.php";
 
+export const DEFAULT_BRAND_API_URL =
+  "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/brand.php";
+
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -457,6 +460,69 @@ export function getToolDefinitions() {
       },
     },
     {
+      name: "get_kamwo_brands",
+      description:
+        "Retrieve and search brands (searchTagTypeId = 3) from the Kamwo Escript API (by brandId/searchTagId, name, search keyword, media flags hasImage/hasBanner/hasVideo, sorting, and pagination).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          brandId: {
+            type: "integer",
+            description: "Exact positive integer brand ID (same as searchTagId).",
+          },
+          searchTagId: {
+            type: "integer",
+            description: "Exact positive integer searchTagId (alias for brandId).",
+          },
+          name: {
+            type: "string",
+            description: "Filter by brand name (partial match).",
+          },
+          search: {
+            type: "string",
+            description: "Keyword search across brand name and description.",
+          },
+          hasImage: {
+            type: "string",
+            enum: ["Y", "N"],
+            description: "Optional filter for whether a brand imageUrl is set ('Y' or 'N').",
+          },
+          hasBanner: {
+            type: "string",
+            enum: ["Y", "N"],
+            description: "Optional filter for whether a brand bannerUrl is set ('Y' or 'N').",
+          },
+          hasVideo: {
+            type: "string",
+            enum: ["Y", "N"],
+            description: "Optional filter for whether a brand videoUrl is set ('Y' or 'N').",
+          },
+          sortBy: {
+            type: "string",
+            enum: ["name", "searchTagId"],
+            description: "Sort field ('name' or 'searchTagId'). Defaults to 'name'.",
+            default: "name",
+          },
+          sortOrder: {
+            type: "string",
+            enum: ["asc", "desc"],
+            description: "Sort direction ('asc' or 'desc'). Defaults to 'asc'.",
+            default: "asc",
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum number of brands to return (1-100, default 20).",
+            default: 20,
+          },
+          offset: {
+            type: "integer",
+            description: "Pagination offset (>= 0, default 0).",
+            default: 0,
+          },
+        },
+      },
+    },
+    {
       name: "fetch_kamwo_page",
       description:
         "Fetches live HTML content from a Kamwo Escript URL (e.g. index.html, p-public.php, herbguide) and saves it to disk.",
@@ -521,10 +587,12 @@ function hasAnyFilterValue(values) {
 
 function resolveApiToken(config = {}) {
   return (
+    config.brandApiToken ||
     config.orderApiToken ||
     config.practitionerApiToken ||
     config.patientApiToken ||
     config.productApiToken ||
+    process.env.KAMWO_BRAND_API_TOKEN ||
     process.env.KAMWO_ORDER_API_TOKEN ||
     process.env.KAMWO_PRACTITIONER_API_TOKEN ||
     process.env.KAMWO_PATIENT_API_TOKEN ||
@@ -845,6 +913,32 @@ async function handleSearchKamwoOrders(args = {}, config = {}) {
   });
 }
 
+async function handleGetKamwoBrands(args = {}, config = {}) {
+  const apiUrl =
+    config.brandApiUrl ||
+    process.env.KAMWO_BRAND_API_URL ||
+    DEFAULT_BRAND_API_URL;
+
+  return runKamwoListQuery({
+    apiUrl,
+    paramMappings: [
+      ["brandId", args.brandId ?? args.searchTagId],
+      ["name", args.name],
+      ["search", args.search],
+      ["hasImage", args.hasImage],
+      ["hasBanner", args.hasBanner],
+      ["hasVideo", args.hasVideo],
+      ["sortBy", args.sortBy],
+      ["sortOrder", args.sortOrder],
+    ],
+    args,
+    config,
+    toolName: "get_kamwo_brands",
+    actionLabel: "Retrieving Kamwo brands",
+    resultKey: "brands",
+  });
+}
+
 export async function executeToolCall(name, args = {}, config = {}) {
   const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
   const logError =
@@ -887,6 +981,10 @@ export async function executeToolCall(name, args = {}, config = {}) {
 
   if (name === "search_kamwo_orders") {
     return handleSearchKamwoOrders(args, config);
+  }
+
+  if (name === "get_kamwo_brands") {
+    return handleGetKamwoBrands(args, config);
   }
 
   if (name === "fetch_kamwo_page" || name === "fetch_google_html") {
