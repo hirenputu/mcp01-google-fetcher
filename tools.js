@@ -16,6 +16,9 @@ export const DEFAULT_ORDER_API_URL =
 export const DEFAULT_BRAND_API_URL =
   "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/brand.php";
 
+export const DEFAULT_FORMULA_API_URL =
+  "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/formula.php";
+
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -523,6 +526,81 @@ export function getToolDefinitions() {
       },
     },
     {
+      name: "get_kamwo_formulas",
+      description:
+        "Retrieve and search practitioner formula templates (and their herb ingredients in grams) from the Kamwo Escript API (by formulaId, userId/practitionerId, practitionerName, formula name, ingredientName/herb, ingredientId, or keyword search).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          formulaId: {
+            type: "integer",
+            description: "Exact positive integer formula ID.",
+          },
+          userId: {
+            type: "integer",
+            description: "Practitioner/user ID that owns the formula template.",
+          },
+          practitionerId: {
+            type: "integer",
+            description: "Practitioner/user ID (alias for userId).",
+          },
+          practitionerName: {
+            type: "string",
+            description:
+              "Filter by practitioner name (matches first name, last name, 'First Last', or 'Last, First').",
+          },
+          name: {
+            type: "string",
+            description: "Filter by formula template name (partial match).",
+          },
+          ingredientName: {
+            type: "string",
+            description:
+              "Filter formulas containing an ingredient/herb matching this name (partial match).",
+          },
+          ingredientId: {
+            type: "integer",
+            description:
+              "Filter formulas containing a specific positive integer ingredientId.",
+          },
+          search: {
+            type: "string",
+            description:
+              "Keyword search across formulaId, formulaName, description, practitioner name, and ingredient names.",
+          },
+          includeIngredients: {
+            type: "boolean",
+            description:
+              "Include ordered ingredients array, ingredientCount, and totalGrams on each formula (default true; set false for lighter summaries).",
+            default: true,
+          },
+          sortBy: {
+            type: "string",
+            enum: ["formulaName", "formulaId"],
+            description:
+              "Sort field ('formulaName' or 'formulaId'). Defaults to 'formulaName'.",
+            default: "formulaName",
+          },
+          sortOrder: {
+            type: "string",
+            enum: ["asc", "desc"],
+            description: "Sort direction ('asc' or 'desc'). Defaults to 'asc'.",
+            default: "asc",
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum number of formulas to return (1-100, default 20).",
+            default: 20,
+          },
+          offset: {
+            type: "integer",
+            description: "Pagination offset (>= 0, default 0).",
+            default: 0,
+          },
+        },
+      },
+    },
+    {
       name: "fetch_kamwo_page",
       description:
         "Fetches live HTML content from a Kamwo Escript URL (e.g. index.html, p-public.php, herbguide) and saves it to disk.",
@@ -587,11 +665,13 @@ function hasAnyFilterValue(values) {
 
 function resolveApiToken(config = {}) {
   return (
+    config.formulaApiToken ||
     config.brandApiToken ||
     config.orderApiToken ||
     config.practitionerApiToken ||
     config.patientApiToken ||
     config.productApiToken ||
+    process.env.KAMWO_FORMULA_API_TOKEN ||
     process.env.KAMWO_BRAND_API_TOKEN ||
     process.env.KAMWO_ORDER_API_TOKEN ||
     process.env.KAMWO_PRACTITIONER_API_TOKEN ||
@@ -939,6 +1019,39 @@ async function handleGetKamwoBrands(args = {}, config = {}) {
   });
 }
 
+async function handleGetKamwoFormulas(args = {}, config = {}) {
+  const apiUrl =
+    config.formulaApiUrl ||
+    process.env.KAMWO_FORMULA_API_URL ||
+    DEFAULT_FORMULA_API_URL;
+
+  const includeIngredients =
+    args.includeIngredients === undefined
+      ? undefined
+      : String(Boolean(args.includeIngredients));
+
+  return runKamwoListQuery({
+    apiUrl,
+    paramMappings: [
+      ["formulaId", args.formulaId],
+      ["userId", args.userId ?? args.practitionerId],
+      ["practitionerName", args.practitionerName],
+      ["name", args.name],
+      ["ingredientName", args.ingredientName],
+      ["ingredientId", args.ingredientId],
+      ["search", args.search],
+      ["includeIngredients", includeIngredients],
+      ["sortBy", args.sortBy],
+      ["sortOrder", args.sortOrder],
+    ],
+    args,
+    config,
+    toolName: "get_kamwo_formulas",
+    actionLabel: "Retrieving Kamwo formulas",
+    resultKey: "formulas",
+  });
+}
+
 export async function executeToolCall(name, args = {}, config = {}) {
   const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
   const logError =
@@ -985,6 +1098,10 @@ export async function executeToolCall(name, args = {}, config = {}) {
 
   if (name === "get_kamwo_brands") {
     return handleGetKamwoBrands(args, config);
+  }
+
+  if (name === "get_kamwo_formulas") {
+    return handleGetKamwoFormulas(args, config);
   }
 
   if (name === "fetch_kamwo_page" || name === "fetch_google_html") {
