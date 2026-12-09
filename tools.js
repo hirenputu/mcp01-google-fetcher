@@ -19,6 +19,9 @@ export const DEFAULT_BRAND_API_URL =
 export const DEFAULT_FORMULA_API_URL =
   "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/formula.php";
 
+export const DEFAULT_COUPON_API_URL =
+  "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/coupon.php";
+
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -601,6 +604,99 @@ export function getToolDefinitions() {
       },
     },
     {
+      name: "get_kamwo_coupons",
+      description:
+        "Retrieve and search coupons and bulk discounts (with assigned search tags and user memberships) from the Kamwo Escript API (by couponId, name/couponName, description, search, couponType, isActive, discountType, minMaxType, currentlyValid, searchTagId, or userMembershipId).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          couponId: {
+            type: "integer",
+            description: "Exact positive integer coupon ID.",
+          },
+          name: {
+            type: "string",
+            description: "Filter by coupon name/code (partial match).",
+          },
+          description: {
+            type: "string",
+            description: "Filter by coupon description (partial match).",
+          },
+          search: {
+            type: "string",
+            description:
+              "Keyword search across couponId, couponName, and description.",
+          },
+          couponType: {
+            type: "string",
+            description:
+              "Filter by couponType (e.g. 'bulkDiscount', 'couponByProducts', 'coupon', or 'all').",
+          },
+          isActive: {
+            type: "string",
+            enum: ["Y", "N", "all"],
+            description:
+              "Active status filter ('Y', 'N', or 'all'). Defaults to 'Y'.",
+            default: "Y",
+          },
+          discountType: {
+            type: "string",
+            enum: ["dollar", "percent"],
+            description: "Optional discount type filter ('dollar' or 'percent').",
+          },
+          minMaxType: {
+            type: "string",
+            enum: ["dollar", "quantity"],
+            description: "Optional min/max type filter ('dollar' or 'quantity').",
+          },
+          currentlyValid: {
+            type: "boolean",
+            description:
+              "When true, returns only active coupons whose startDate..endDate covers today.",
+          },
+          searchTagId: {
+            type: "integer",
+            description:
+              "Filter coupons assigned to a specific searchTagId (from kpo.couponsearchtag).",
+          },
+          userMembershipId: {
+            type: "integer",
+            description:
+              "Filter coupons assigned to a specific userMembershipId (from kpo.couponmembership).",
+          },
+          includeRelations: {
+            type: "boolean",
+            description:
+              "Include assigned searchTags and memberships arrays on each coupon (default true).",
+            default: true,
+          },
+          sortBy: {
+            type: "string",
+            enum: ["couponName", "couponId", "startDate", "endDate"],
+            description:
+              "Sort field ('couponName', 'couponId', 'startDate', or 'endDate'). Defaults to 'couponName'.",
+            default: "couponName",
+          },
+          sortOrder: {
+            type: "string",
+            enum: ["asc", "desc"],
+            description: "Sort direction ('asc' or 'desc'). Defaults to 'asc'.",
+            default: "asc",
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum number of coupons to return (1-100, default 20).",
+            default: 20,
+          },
+          offset: {
+            type: "integer",
+            description: "Pagination offset (>= 0, default 0).",
+            default: 0,
+          },
+        },
+      },
+    },
+    {
       name: "fetch_kamwo_page",
       description:
         "Fetches live HTML content from a Kamwo Escript URL (e.g. index.html, p-public.php, herbguide) and saves it to disk.",
@@ -665,12 +761,14 @@ function hasAnyFilterValue(values) {
 
 function resolveApiToken(config = {}) {
   return (
+    config.couponApiToken ||
     config.formulaApiToken ||
     config.brandApiToken ||
     config.orderApiToken ||
     config.practitionerApiToken ||
     config.patientApiToken ||
     config.productApiToken ||
+    process.env.KAMWO_COUPON_API_TOKEN ||
     process.env.KAMWO_FORMULA_API_TOKEN ||
     process.env.KAMWO_BRAND_API_TOKEN ||
     process.env.KAMWO_ORDER_API_TOKEN ||
@@ -1052,6 +1150,48 @@ async function handleGetKamwoFormulas(args = {}, config = {}) {
   });
 }
 
+async function handleGetKamwoCoupons(args = {}, config = {}) {
+  const apiUrl =
+    config.couponApiUrl ||
+    process.env.KAMWO_COUPON_API_URL ||
+    DEFAULT_COUPON_API_URL;
+
+  const currentlyValid =
+    args.currentlyValid === undefined
+      ? undefined
+      : String(Boolean(args.currentlyValid));
+
+  const includeRelations =
+    args.includeRelations === undefined
+      ? undefined
+      : String(Boolean(args.includeRelations));
+
+  return runKamwoListQuery({
+    apiUrl,
+    paramMappings: [
+      ["couponId", args.couponId],
+      ["name", args.name],
+      ["description", args.description],
+      ["search", args.search],
+      ["couponType", args.couponType],
+      ["isActive", args.isActive],
+      ["discountType", args.discountType],
+      ["minMaxType", args.minMaxType],
+      ["currentlyValid", currentlyValid],
+      ["searchTagId", args.searchTagId],
+      ["userMembershipId", args.userMembershipId],
+      ["includeRelations", includeRelations],
+      ["sortBy", args.sortBy],
+      ["sortOrder", args.sortOrder],
+    ],
+    args,
+    config,
+    toolName: "get_kamwo_coupons",
+    actionLabel: "Retrieving Kamwo coupons",
+    resultKey: "coupons",
+  });
+}
+
 export async function executeToolCall(name, args = {}, config = {}) {
   const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
   const logError =
@@ -1102,6 +1242,10 @@ export async function executeToolCall(name, args = {}, config = {}) {
 
   if (name === "get_kamwo_formulas") {
     return handleGetKamwoFormulas(args, config);
+  }
+
+  if (name === "get_kamwo_coupons") {
+    return handleGetKamwoCoupons(args, config);
   }
 
   if (name === "fetch_kamwo_page" || name === "fetch_google_html") {

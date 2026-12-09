@@ -14,7 +14,7 @@ const TARGET_DIR = process.env.MCP_OUTPUT_DIR || DEFAULT_TARGET_DIR;
 const server = new Server(
   {
     name: "mcp01-kamwo-escript",
-    version: "1.10.0",
+    version: "1.11.0",
   },
   {
     capabilities: {
