@@ -67,7 +67,7 @@ function createMcpServer() {
   const server = new Server(
     {
       name: "mcp01-kamwo-escript",
-      version: "1.11.0",
+      version: "1.12.0",
     },
     {
       capabilities: {
@@ -326,7 +326,7 @@ app.get("/health", (req, res) => {
   res.json({
     status: "ok",
     service: "mcp01-kamwo-escript",
-    version: "1.11.0",
+    version: "1.12.0",
     mode: "SSE",
     authEnabled: !!MCP_API_KEY,
     oauthSupported: true,
@@ -388,6 +388,6 @@ app.post("/messages", authenticate, async (req, res) => {
 app.listen(PORT, HOST, () => {
   log(
     "info",
-    `Kamwo Escript MCP Server v1.11.0 (SSE mode + OAuth 2.0) listening on http://${HOST}:${PORT}`
+    `Kamwo Escript MCP Server v1.12.0 (SSE mode + OAuth 2.0) listening on http://${HOST}:${PORT}`
   );
 });

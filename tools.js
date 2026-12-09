@@ -22,6 +22,9 @@ export const DEFAULT_FORMULA_API_URL =
 export const DEFAULT_COUPON_API_URL =
   "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/coupon.php";
 
+export const DEFAULT_SALES_REPORT_API_URL =
+  "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/sales_report.php";
+
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -697,6 +700,166 @@ export function getToolDefinitions() {
       },
     },
     {
+      name: "get_kamwo_sales_report",
+      description:
+        "Generate an aggregated Kamwo sales order report from live kpo.storeorder data with KPI summary, grouped breakdown, and chart-ready datasets + Mermaid/text charts for immediate visualization. Does NOT require a practitioner session.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          groupBy: {
+            type: "string",
+            enum: [
+              "day",
+              "week",
+              "month",
+              "year",
+              "status",
+              "checkoutType",
+              "practitioner",
+              "product",
+              "shipper",
+            ],
+            description:
+              "Dimension to group sales by ('day', 'week', 'month', 'year', 'status', 'checkoutType', 'practitioner', 'product', or 'shipper'). Defaults to 'day'.",
+            default: "day",
+          },
+          metric: {
+            type: "string",
+            enum: [
+              "totalSales",
+              "orderCount",
+              "orderPrice",
+              "orderRetainer",
+              "shipPrice",
+              "orderTax",
+              "averageOrderValue",
+            ],
+            description:
+              "Primary metric for ranking and chart plotting ('totalSales', 'orderCount', 'orderPrice', 'orderRetainer', 'shipPrice', 'orderTax', 'averageOrderValue'). Defaults to 'totalSales'.",
+            default: "totalSales",
+          },
+          chartType: {
+            type: "string",
+            enum: ["bar", "line", "bar_and_line"],
+            description:
+              "Preferred chart visualization type ('bar', 'line', or 'bar_and_line'). Defaults to 'bar'.",
+            default: "bar",
+          },
+          includeChart: {
+            type: "boolean",
+            description:
+              "When true (default), includes a formatted Mermaid xychart-beta diagram and ASCII bar chart alongside the structured JSON dataset.",
+            default: true,
+          },
+          datePreset: {
+            type: "string",
+            enum: [
+              "today",
+              "yesterday",
+              "last_7_days",
+              "last_30_days",
+              "last_90_days",
+              "this_week",
+              "last_week",
+              "this_month",
+              "last_month",
+              "this_year",
+              "last_year",
+              "all",
+            ],
+            description:
+              "Relative date range preset (defaults to 'last_30_days'; use 'all' for full history). Ignored if beginDate/endDate or lastDays is specified.",
+            default: "last_30_days",
+          },
+          lastDays: {
+            type: "integer",
+            description:
+              "Filter orders submitted in the last N days (e.g. 7, 14, 30, 60).",
+          },
+          beginDate: {
+            type: "string",
+            description:
+              "Filter orders submitted on/after this date (YYYY-MM-DD or YYYY-MM-DD HH:MM:SS).",
+          },
+          endDate: {
+            type: "string",
+            description:
+              "Filter orders submitted on/before this date (YYYY-MM-DD or YYYY-MM-DD HH:MM:SS).",
+          },
+          userId: {
+            type: "integer",
+            description: "Filter report by practitioner userId.",
+          },
+          practitionerId: {
+            type: "integer",
+            description: "Alias for userId.",
+          },
+          practitionerName: {
+            type: "string",
+            description:
+              "Partial practitioner first/last name filter (case-insensitive).",
+          },
+          patientId: {
+            type: "integer",
+            description: "Filter report by patientId.",
+          },
+          patientName: {
+            type: "string",
+            description:
+              "Partial patient first/last name filter (case-insensitive).",
+          },
+          statusFilter: {
+            type: "string",
+            enum: [
+              "open",
+              "submit",
+              "process",
+              "pickup",
+              "complete",
+              "hold",
+              "cancelled",
+              "email",
+              "all",
+            ],
+            description:
+              "High-level status filter ('open', 'submit', 'process', 'pickup', 'complete', 'hold', 'cancelled', 'email', 'all').",
+          },
+          status: {
+            type: "string",
+            description:
+              "Exact raw order status ('submit', 'email', 'process', 'pickup_ship', 'complete', 'hold', 'cancel', 'expired_paid', or 'all').",
+          },
+          includeCancelled: {
+            type: "boolean",
+            description:
+              "Include cancelled and expired_paid orders when no explicit status/statusFilter is given (default false).",
+            default: false,
+          },
+          checkoutType: {
+            type: "string",
+            enum: ["patient", "retainer", "practitioner"],
+            description:
+              "Filter by checkout type ('patient', 'retainer', or 'practitioner').",
+          },
+          shipper: {
+            type: "string",
+            description: "Partial shipping carrier match.",
+          },
+          isBackorder: {
+            type: "string",
+            enum: ["Y", "N"],
+            description: "Filter backorder flag ('Y' or 'N').",
+          },
+          limit: {
+            type: "integer",
+            description:
+              "Maximum number of grouped buckets/series points to return (1-100, default 31).",
+            default: 31,
+          },
+        },
+      },
+    },
+    {
       name: "fetch_kamwo_page",
       description:
         "Fetches live HTML content from a Kamwo Escript URL (e.g. index.html, p-public.php, herbguide) and saves it to disk.",
@@ -761,6 +924,7 @@ function hasAnyFilterValue(values) {
 
 function resolveApiToken(config = {}) {
   return (
+    config.salesReportApiToken ||
     config.couponApiToken ||
     config.formulaApiToken ||
     config.brandApiToken ||
@@ -768,6 +932,7 @@ function resolveApiToken(config = {}) {
     config.practitionerApiToken ||
     config.patientApiToken ||
     config.productApiToken ||
+    process.env.KAMWO_SALES_REPORT_API_TOKEN ||
     process.env.KAMWO_COUPON_API_TOKEN ||
     process.env.KAMWO_FORMULA_API_TOKEN ||
     process.env.KAMWO_BRAND_API_TOKEN ||
@@ -1192,6 +1357,206 @@ async function handleGetKamwoCoupons(args = {}, config = {}) {
   });
 }
 
+function sanitizeChartText(text, maxLen = 40) {
+  return String(text ?? "")
+    .replace(/["<>\\`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+function formatMetricValue(value, metric) {
+  const num = Number(value) || 0;
+  if (metric === "orderCount") {
+    return `${Math.round(num)}`;
+  }
+  return `$${num.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function buildSalesChartMarkdown(payload, chartType = "bar") {
+  const summary = payload.summary || {};
+  const breakdown = Array.isArray(payload.breakdown) ? payload.breakdown : [];
+  const chart = payload.chart || {};
+  const labels = Array.isArray(chart.labels) ? chart.labels : [];
+  const datasets = Array.isArray(chart.datasets) ? chart.datasets : [];
+  const primaryDataset = datasets[0] || { label: "Value", data: [] };
+  const values = Array.isArray(primaryDataset.data)
+    ? primaryDataset.data.map((v) => Number(v) || 0)
+    : [];
+  const metric = payload.metric || chart.metric || "totalSales";
+
+  const lines = [
+    `### ${chart.title || "Kamwo Sales Report"}`,
+    "",
+    `- **Orders:** ${summary.totalOrders ?? 0} | **Gross Sales:** ${formatMetricValue(summary.grossTotalSales, "totalSales")} | **AOV:** ${formatMetricValue(summary.averageOrderValue, "averageOrderValue")}`,
+    `- **Subtotal:** ${formatMetricValue(summary.subtotalOrderPrice, "orderPrice")} | **Shipping:** ${formatMetricValue(summary.shippingTotal, "shipPrice")} | **Tax:** ${formatMetricValue(summary.taxTotal, "orderTax")} | **Retainer:** ${formatMetricValue(summary.retainerTotal, "orderRetainer")}`,
+  ];
+
+  if (summary.dateRange) {
+    lines.push(
+      `- **Date Range (${summary.dateRange.preset || "custom"}):** ${summary.dateRange.beginDate || "Beginning"} to ${summary.dateRange.endDate || "Now"}${summary.cancelledExcluded ? " *(cancelled/expired excluded)*" : ""}`
+    );
+  }
+
+  if (labels.length === 0 || values.length === 0) {
+    lines.push("", "_No data points available to plot a chart._");
+    return lines.join("\n");
+  }
+
+  const maxChartPoints = 31;
+  const chartLabels = labels
+    .slice(0, maxChartPoints)
+    .map((lbl) => `"${sanitizeChartText(lbl, 22) || "N/A"}"`);
+  const chartValues = values.slice(0, maxChartPoints).map((v) => Number(v.toFixed(2)));
+  const maxVal = Math.max(...chartValues, 0);
+  const yMax = maxVal <= 0 ? 10 : Math.ceil(maxVal * 1.15);
+  const safeTitle = sanitizeChartText(chart.title || "Kamwo Sales Report", 60);
+  const safeYLabel = sanitizeChartText(chart.yLabel || primaryDataset.label || "Value", 24);
+
+  lines.push("", "```mermaid", "xychart-beta");
+  lines.push(`    title "${safeTitle}"`);
+  lines.push(`    x-axis [${chartLabels.join(", ")}]`);
+  lines.push(`    y-axis "${safeYLabel}" 0 --> ${yMax}`);
+  if (chartType === "line") {
+    lines.push(`    line [${chartValues.join(", ")}]`);
+  } else if (chartType === "bar_and_line") {
+    lines.push(`    bar [${chartValues.join(", ")}]`);
+    lines.push(`    line [${chartValues.join(", ")}]`);
+  } else {
+    lines.push(`    bar [${chartValues.join(", ")}]`);
+  }
+  lines.push("```", "");
+
+  const barWidth = 24;
+  const peak = Math.max(...values, 0);
+  lines.push("```text");
+  for (let i = 0; i < breakdown.length; i += 1) {
+    const row = breakdown[i];
+    const lbl = sanitizeChartText(row.label || row.key || `Row ${i + 1}`, 22).padEnd(22, " ");
+    const val = Number(row[metric]) || 0;
+    const filled = peak > 0 ? Math.max(val > 0 ? 1 : 0, Math.round((val / peak) * barWidth)) : 0;
+    const bar = "█".repeat(filled).padEnd(barWidth, " ");
+    const formattedVal = formatMetricValue(val, metric);
+    const extraOrders = metric === "orderCount" ? "" : ` (${row.orderCount ?? 0} orders)`;
+    lines.push(`${lbl} | ${bar} ${formattedVal}${extraOrders}`);
+  }
+  lines.push("```");
+
+  return lines.join("\n");
+}
+
+async function handleGetKamwoSalesReport(args = {}, config = {}) {
+  const apiToken = resolveApiToken(config);
+  if (!apiToken) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "Missing API token: set KAMWO_SALES_REPORT_API_TOKEN or MCP_API_KEY.",
+        },
+      ],
+    };
+  }
+
+  const apiUrl =
+    config.salesReportApiUrl ||
+    process.env.KAMWO_SALES_REPORT_API_URL ||
+    DEFAULT_SALES_REPORT_API_URL;
+
+  const limit = clampInt(args.limit, 31, 1, 100);
+  const includeCancelled =
+    args.includeCancelled === undefined
+      ? undefined
+      : String(Boolean(args.includeCancelled));
+  const chartType = args.chartType || "bar";
+  const includeChart = args.includeChart !== false;
+
+  const paramMappings = [
+    ["groupBy", args.groupBy],
+    ["metric", args.metric],
+    ["chartType", chartType],
+    ["datePreset", args.datePreset],
+    ["lastDays", args.lastDays],
+    ["beginDate", args.beginDate],
+    ["endDate", args.endDate],
+    ["userId", args.userId ?? args.practitionerId],
+    ["practitionerName", args.practitionerName],
+    ["patientId", args.patientId],
+    ["patientName", args.patientName],
+    ["statusFilter", args.statusFilter],
+    ["status", args.status],
+    ["includeCancelled", includeCancelled],
+    ["checkoutType", args.checkoutType],
+    ["shipper", args.shipper],
+    ["isBackorder", args.isBackorder],
+  ];
+
+  const url = new URL(apiUrl);
+  url.searchParams.set("limit", String(limit));
+  for (const [key, val] of paramMappings) {
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
+      url.searchParams.set(key, String(val).trim());
+    }
+  }
+
+  const logError =
+    config.logError || ((msg, err) => console.error(`[mcp01] ${msg}`, err));
+
+  try {
+    const payload = await fetchKamwoApiJson(
+      url,
+      apiToken,
+      config,
+      "Generating Kamwo sales report"
+    );
+
+    const content = [
+      {
+        type: "text",
+        text: JSON.stringify(
+          {
+            status: payload.status,
+            message: payload.message,
+            groupBy: payload.groupBy,
+            metric: payload.metric,
+            count: payload.count,
+            limit: payload.limit ?? limit,
+            summary: payload.summary,
+            breakdown: payload.breakdown,
+            chart: payload.chart,
+          },
+          null,
+          2
+        ),
+      },
+    ];
+
+    if (includeChart) {
+      content.push({
+        type: "text",
+        text: buildSalesChartMarkdown(payload, payload.chart?.chartType || chartType),
+      });
+    }
+
+    return { content };
+  } catch (err) {
+    logError("Failed in get_kamwo_sales_report", err.message);
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: `Failed in get_kamwo_sales_report: ${err.message}`,
+        },
+      ],
+    };
+  }
+}
+
 export async function executeToolCall(name, args = {}, config = {}) {
   const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
   const logError =
@@ -1246,6 +1611,10 @@ export async function executeToolCall(name, args = {}, config = {}) {
 
   if (name === "get_kamwo_coupons") {
     return handleGetKamwoCoupons(args, config);
+  }
+
+  if (name === "get_kamwo_sales_report") {
+    return handleGetKamwoSalesReport(args, config);
   }
 
   if (name === "fetch_kamwo_page" || name === "fetch_google_html") {
