@@ -25,6 +25,9 @@ export const DEFAULT_COUPON_API_URL =
 export const DEFAULT_SALES_REPORT_API_URL =
   "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/sales_report.php";
 
+export const DEFAULT_ADMIN_REGISTRATION_API_URL =
+  "https://alegralabs.com/hiren/kinhanglau/escript/service/mcp/registration.php";
+
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -860,6 +863,112 @@ export function getToolDefinitions() {
       },
     },
     {
+      name: "get_kamwo_admin_registration",
+      description:
+        "Retrieve pending or historical Kamwo Escript practitioner/student registration applications from kpo.registration (list view + full approval detail by registrationId). Does NOT require an admin PHP session.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          registrationId: {
+            type: "integer",
+            description:
+              "Exact registration ID to retrieve full applicant, licensing/student, office address, and note details (like registration-approval.php?registrationId=?).",
+          },
+          status: {
+            type: "string",
+            enum: ["new", "approved", "rejected", "duplicate", "all"],
+            description:
+              "Filter by registration status ('new', 'approved', 'rejected', 'duplicate', 'all'). Defaults to 'new' for list queries, or 'all' when registrationId is specified.",
+          },
+          search: {
+            type: "string",
+            description:
+              "Search across firstName, lastName, full name, email, phone, company, licenseNumber, schoolName, or registrationId.",
+          },
+          firstName: {
+            type: "string",
+            description: "Partial applicant first name filter.",
+          },
+          lastName: {
+            type: "string",
+            description: "Partial applicant last name filter.",
+          },
+          email: {
+            type: "string",
+            description: "Partial applicant email filter.",
+          },
+          phone: {
+            type: "string",
+            description: "Partial phone match across phone1/phone2.",
+          },
+          userType: {
+            type: "string",
+            description:
+              "Exact user type filter (e.g. 'student', 'acupuncturist', etc.).",
+          },
+          profession: {
+            type: "string",
+            description: "Partial profession filter.",
+          },
+          licenseNumber: {
+            type: "string",
+            description: "Partial practitioner license number filter.",
+          },
+          issuingState: {
+            type: "string",
+            description: "2-letter license issuing state code (e.g. 'NY', 'CA').",
+          },
+          state: {
+            type: "string",
+            description: "2-letter office state code (e.g. 'NY', 'CA').",
+          },
+          schoolName: {
+            type: "string",
+            description: "Partial school name filter (for student registrations).",
+          },
+          npi: {
+            type: "string",
+            description: "Partial NPI filter.",
+          },
+          hasNote: {
+            type: "string",
+            enum: ["Y", "N"],
+            description: "Filter registrations that have an admin note ('Y' or 'N').",
+          },
+          sortBy: {
+            type: "string",
+            enum: [
+              "registrationId",
+              "firstName",
+              "lastName",
+              "email",
+              "userType",
+              "status",
+              "schoolName",
+            ],
+            description: "Sort field (default 'registrationId').",
+            default: "registrationId",
+          },
+          sortOrder: {
+            type: "string",
+            enum: ["asc", "desc"],
+            description: "Sort direction ('asc' or 'desc'). Defaults to 'desc'.",
+            default: "desc",
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum number of registrations to return (1-100, default 20).",
+            default: 20,
+          },
+          offset: {
+            type: "integer",
+            description: "Pagination offset (>= 0, default 0).",
+            default: 0,
+          },
+        },
+      },
+    },
+    {
       name: "fetch_kamwo_page",
       description:
         "Fetches live HTML content from a Kamwo Escript URL (e.g. index.html, p-public.php, herbguide) and saves it to disk.",
@@ -924,6 +1033,7 @@ function hasAnyFilterValue(values) {
 
 function resolveApiToken(config = {}) {
   return (
+    config.adminRegistrationApiToken ||
     config.salesReportApiToken ||
     config.couponApiToken ||
     config.formulaApiToken ||
@@ -932,6 +1042,7 @@ function resolveApiToken(config = {}) {
     config.practitionerApiToken ||
     config.patientApiToken ||
     config.productApiToken ||
+    process.env.KAMWO_ADMIN_REGISTRATION_API_TOKEN ||
     process.env.KAMWO_SALES_REPORT_API_TOKEN ||
     process.env.KAMWO_COUPON_API_TOKEN ||
     process.env.KAMWO_FORMULA_API_TOKEN ||
@@ -1557,6 +1668,41 @@ async function handleGetKamwoSalesReport(args = {}, config = {}) {
   }
 }
 
+async function handleGetKamwoAdminRegistration(args = {}, config = {}) {
+  const apiUrl =
+    config.adminRegistrationApiUrl ||
+    process.env.KAMWO_ADMIN_REGISTRATION_API_URL ||
+    DEFAULT_ADMIN_REGISTRATION_API_URL;
+
+  return runKamwoListQuery({
+    apiUrl,
+    paramMappings: [
+      ["registrationId", args.registrationId],
+      ["status", args.status],
+      ["search", args.search],
+      ["firstName", args.firstName],
+      ["lastName", args.lastName],
+      ["email", args.email],
+      ["phone", args.phone],
+      ["userType", args.userType],
+      ["profession", args.profession],
+      ["licenseNumber", args.licenseNumber],
+      ["issuingState", args.issuingState],
+      ["state", args.state],
+      ["schoolName", args.schoolName],
+      ["npi", args.npi],
+      ["hasNote", args.hasNote],
+      ["sortBy", args.sortBy],
+      ["sortOrder", args.sortOrder],
+    ],
+    args,
+    config,
+    toolName: "get_kamwo_admin_registration",
+    actionLabel: "Retrieving Kamwo admin registrations",
+    resultKey: "registrations",
+  });
+}
+
 export async function executeToolCall(name, args = {}, config = {}) {
   const log = config.log || ((msg) => console.error(`[mcp01] ${msg}`));
   const logError =
@@ -1615,6 +1761,10 @@ export async function executeToolCall(name, args = {}, config = {}) {
 
   if (name === "get_kamwo_sales_report") {
     return handleGetKamwoSalesReport(args, config);
+  }
+
+  if (name === "get_kamwo_admin_registration") {
+    return handleGetKamwoAdminRegistration(args, config);
   }
 
   if (name === "fetch_kamwo_page" || name === "fetch_google_html") {
